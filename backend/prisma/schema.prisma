@@ -1,0 +1,99 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model ReconciliationRun {
+  id                   String                 @id @default(uuid())
+  inputHash            String                 @unique
+  createdAt            DateTime               @default(now())
+  ordersCount          Int
+  rawEventsCount       Int
+  uniqueEventsCount    Int
+  duplicateEventsCount Int
+  bankRowsCount        Int
+  summaryJson          Json
+  results              ReconciliationResult[]
+}
+
+model OrderRecord {
+  id                  String   @id @default(uuid())
+  orderId             String   @unique
+  customerId          String
+  createdAtRaw        String
+  updatedAtRaw        String
+  createdAtUtc        DateTime
+  updatedAtUtc        DateTime
+  currency            String
+  amountMinor         Int
+  refundedAmountMinor Int
+  status              String
+  paymentRef          String?
+  rawJson             Json
+  updatedAt           DateTime @updatedAt
+}
+
+model StripeEventRecord {
+  id                  String   @id @default(uuid())
+  eventId             String   @unique
+  type                String
+  createdUnix         Int
+  createdUtc          DateTime
+  livemode            Boolean
+  orderId             String?
+  paymentIntent       String?
+  chargeId            String?
+  currency            String
+  amountMinor         Int
+  feeMinor            Int
+  amountRefundedMinor Int
+  refundId            String?
+  refundAmountMinor   Int?
+  status              String?
+  rawJson             Json
+  updatedAt           DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([paymentIntent])
+}
+
+model BankSettlementRecord {
+  id          String   @id @default(uuid())
+  rowNumber   Int
+  valueDate   String
+  reference   String
+  description String
+  currency    String
+  amountMinor Int
+  rawJson     Json
+
+  @@unique([rowNumber, reference, valueDate, currency, amountMinor])
+  @@index([valueDate, currency])
+}
+
+model ReconciliationResult {
+  id                     String            @id @default(uuid())
+  runId                  String
+  run                    ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  category               String // 'order_event' | 'payout_bank' | 'fee_audit'
+  classification         String // 'matched' | 'discrepancy' | 'missing_in_stripe' | 'missing_in_orders' | 'duplicate' | 'invalid'
+  discrepancyType        String?
+  orderId                String?
+  payoutDate             String?
+  currency               String
+  internalAmountMinor    Int?
+  providerAmountMinor    Int?
+  discrepancyAmountMinor Int
+  explanation            String
+  recommendedAction      String
+  evidenceJson           Json
+
+  @@index([runId])
+  @@index([classification])
+  @@index([currency])
+}
+

@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-relyn}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-relyn_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-reconciliation}
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-relyn} -d ${POSTGRES_DB:-reconciliation}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-relyn}:${POSTGRES_PASSWORD:-relyn_secret}@db:5432/${POSTGRES_DB:-reconciliation}?schema=public
+      DATA_DIR: /app/data/candidate_pack/data
+      OUTPUT_DIR: /app/output
+    ports:
+      - '4000:4000'
+    volumes:
+      - ./data:/app/data:ro
+      - ./output:/app/output
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - '5173:80'
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+
