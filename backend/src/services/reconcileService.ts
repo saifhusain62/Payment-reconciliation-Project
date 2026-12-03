@@ -58,6 +58,7 @@ export interface RunFilesInput {
   ordersCsv: string;
   stripeEventsJsonl: string;
   bankSettlementsCsv: string;
+  sheetName?: string;
   datasetLabel?: string;
   uploadedFiles?: {
     orders: string;
@@ -65,6 +66,41 @@ export interface RunFilesInput {
     bankSettlements: string;
   };
   outputDir?: string;
+}
+
+export interface SavedRunSummary {
+  id: string;
+  sheetName: string;
+  createdAt: string;
+  uploadedFiles: {
+    orders: string;
+    stripeEvents: string;
+    bankSettlements: string;
+  } | null;
+  ordersCount: number;
+  discrepancyCount: number;
+  reconciliationRatePct: number;
+  totalExpectedPayouts: number;
+  matchedPayouts: number;
+}
+
+function deriveSheetName(input: RunFilesInput): string {
+  const trimmed = input.sheetName?.trim();
+  if (trimmed) return trimmed;
+  if (input.uploadedFiles?.orders) {
+    const base = path.basename(input.uploadedFiles.orders, path.extname(input.uploadedFiles.orders));
+    const datePart = new Date().toISOString().slice(0, 10);
+    return `${base} (${datePart})`;
+  }
+  return `Reconcile ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
+}
+
+function writeReportArtifacts(report: ReconciliationReport, outputDir?: string): void {
+  if (!outputDir) return;
+  fs.mkdirSync(outputDir, { recursive: true });
+  fs.writeFileSync(path.join(outputDir, LAST_RUN_FILENAME), JSON.stringify(report), 'utf-8');
+  fs.writeFileSync(path.join(outputDir, 'report.json'), JSON.stringify(report, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(outputDir, 'REPORT.md'), generateMarkdownReport(report), 'utf-8');
 }
 
 export async function runReconciliationFromContents(
@@ -84,36 +120,36 @@ export async function runReconciliationFromContents(
   const bankResult = parseBankSettlementsCsv(input.bankSettlementsCsv);
 
   const report = reconcileData({ ordersResult, stripeResult, bankResult });
-  report.datasetLabel = input.datasetLabel ?? 'Uploaded files';
+  const sheetName = deriveSheetName(input);
+  report.sheetName = sheetName;
+  report.datasetLabel = sheetName;
   if (input.uploadedFiles) {
     report.uploadedFiles = input.uploadedFiles;
-  }
-  latestReport = report;
-
-  if (input.outputDir) {
-    fs.mkdirSync(input.outputDir, { recursive: true });
-    fs.writeFileSync(path.join(input.outputDir, LAST_RUN_FILENAME), JSON.stringify(report), 'utf-8');
-    fs.writeFileSync(
-      path.join(input.outputDir, 'report.json'),
-      JSON.stringify(report, null, 2),
-      'utf-8',
-    );
-    fs.writeFileSync(
-      path.join(input.outputDir, 'REPORT.md'),
-      generateMarkdownReport(report),
-      'utf-8',
-    );
   }
 
   const db = getPrisma();
   if (db) {
     try {
-      await persistRunIdempotently(db, inputHash, ordersResult, stripeResult, bankResult, report);
+      const runId = await persistRunIdempotently(
+        db,
+        inputHash,
+        sheetName,
+        ordersResult,
+        stripeResult,
+        bankResult,
+        report,
+      );
+      if (runId) {
+        report.runId = runId;
+      }
     } catch (err) {
       // Log without leaking raw financial payloads
       console.warn('Database persistence skipped or failed:', (err as Error).message);
     }
   }
+
+  latestReport = report;
+  writeReportArtifacts(report, input.outputDir);
 
   return report;
 }
@@ -121,17 +157,27 @@ export async function runReconciliationFromContents(
 async function persistRunIdempotently(
   db: PrismaClient,
   inputHash: string,
+  sheetName: string,
   ordersResult: ReturnType<typeof parseOrdersCsv>,
   stripeResult: ReturnType<typeof parseStripeEventsJsonl>,
   bankResult: ReturnType<typeof parseBankSettlementsCsv>,
   report: ReconciliationReport,
-): Promise<void> {
+): Promise<string> {
   const existingRun = await db.reconciliationRun.findUnique({ where: { inputHash } });
   if (existingRun) {
-    return;
+    const updatedReport = { ...report, runId: existingRun.id, sheetName };
+    await db.reconciliationRun.update({
+      where: { id: existingRun.id },
+      data: {
+        sheetName,
+        uploadedFilesJson: (report.uploadedFiles ?? null) as unknown as Prisma.InputJsonValue,
+        reportJson: updatedReport as unknown as Prisma.InputJsonValue,
+      },
+    });
+    return existingRun.id;
   }
 
-  await db.$transaction(async (tx) => {
+  const runId = await db.$transaction(async (tx) => {
     for (const o of ordersResult.orders) {
       await tx.orderRecord.upsert({
         where: { orderId: o.orderId },
@@ -210,6 +256,9 @@ async function persistRunIdempotently(
     const run = await tx.reconciliationRun.create({
       data: {
         inputHash,
+        sheetName,
+        uploadedFilesJson: (report.uploadedFiles ?? null) as unknown as Prisma.InputJsonValue,
+        reportJson: report as unknown as Prisma.InputJsonValue,
         ordersCount: report.inputStats.ordersTotalRows,
         rawEventsCount: report.inputStats.stripeRawLines,
         uniqueEventsCount: report.inputStats.stripeUniqueEvents,
@@ -219,7 +268,15 @@ async function persistRunIdempotently(
           orderSummary: report.orderSummary,
           payoutSummary: report.payoutSummary,
           currencySummaries: report.currencySummaries,
+          discrepancyCount: report.discrepancies.length,
         } as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    await tx.reconciliationRun.update({
+      where: { id: run.id },
+      data: {
+        reportJson: { ...report, runId: run.id, sheetName } as unknown as Prisma.InputJsonValue,
       },
     });
 
@@ -240,7 +297,99 @@ async function persistRunIdempotently(
         })),
       });
     }
+    return run.id;
   });
+  return runId;
+}
+
+export async function listSavedRuns(): Promise<SavedRunSummary[]> {
+  const db = getPrisma();
+  if (!db) return [];
+  const runs = await db.reconciliationRun.findMany({
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      sheetName: true,
+      createdAt: true,
+      ordersCount: true,
+      uploadedFilesJson: true,
+      summaryJson: true,
+      _count: { select: { results: true } },
+    },
+  });
+
+  return runs.map((r) => {
+    const summary = (r.summaryJson ?? {}) as {
+      orderSummary?: { totalOrdersEvaluated?: number; reconciliationRatePct?: number };
+      payoutSummary?: { totalExpectedPayouts?: number; matchedPayouts?: number };
+      discrepancyCount?: number;
+    };
+    const uploadedFiles = (r.uploadedFilesJson ?? null) as SavedRunSummary['uploadedFiles'];
+    return {
+      id: r.id,
+      sheetName: r.sheetName,
+      createdAt: r.createdAt.toISOString(),
+      uploadedFiles,
+      ordersCount: summary.orderSummary?.totalOrdersEvaluated ?? r.ordersCount,
+      discrepancyCount: summary.discrepancyCount ?? r._count.results,
+      reconciliationRatePct: summary.orderSummary?.reconciliationRatePct ?? 0,
+      totalExpectedPayouts: summary.payoutSummary?.totalExpectedPayouts ?? 0,
+      matchedPayouts: summary.payoutSummary?.matchedPayouts ?? 0,
+    };
+  });
+}
+
+export async function activateSavedRun(
+  id: string,
+  outputDir?: string,
+): Promise<ReconciliationReport | null> {
+  const db = getPrisma();
+  if (!db) return null;
+  const run = await db.reconciliationRun.findUnique({ where: { id } });
+  if (!run || !run.reportJson) return null;
+
+  const report = run.reportJson as unknown as ReconciliationReport;
+  report.runId = run.id;
+  report.sheetName = run.sheetName;
+  report.datasetLabel = run.sheetName;
+  latestReport = report;
+  writeReportArtifacts(report, outputDir);
+  return report;
+}
+
+export async function deleteSavedRun(id: string): Promise<boolean> {
+  const db = getPrisma();
+  if (!db) return false;
+  try {
+    await db.reconciliationRun.delete({ where: { id } });
+    if (latestReport?.runId === id) {
+      latestReport = null;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function restoreLatestFromDatabase(outputDir?: string): Promise<ReconciliationReport | null> {
+  const db = getPrisma();
+  if (!db) return null;
+  try {
+    const latest = await db.reconciliationRun.findFirst({
+      where: { reportJson: { not: Prisma.DbNull } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!latest || !latest.reportJson) return null;
+    const report = latest.reportJson as unknown as ReconciliationReport;
+    report.runId = latest.id;
+    report.sheetName = latest.sheetName;
+    report.datasetLabel = latest.sheetName;
+    latestReport = report;
+    writeReportArtifacts(report, outputDir);
+    return report;
+  } catch {
+    return null;
+  }
 }
 
 export async function runReconciliationFromDataDir(

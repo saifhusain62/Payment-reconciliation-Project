@@ -3,8 +3,11 @@ import multer from 'multer';
 import path from 'node:path';
 import { detectFileKind } from '../reconciliation/columns.js';
 import {
+  activateSavedRun,
   clearLatestReport,
+  deleteSavedRun,
   getLatestReport,
+  listSavedRuns,
   runReconciliationFromContents,
 } from '../services/reconcileService.js';
 import { generateMarkdownReport } from '../services/reportGenerator.js';
@@ -68,10 +71,59 @@ export function createApiRouter(defaultOutputDir: string): Router {
     const report = getLatestReport();
     res.json({
       hasData: Boolean(report),
+      runId: report?.runId ?? null,
+      sheetName: report?.sheetName ?? report?.datasetLabel ?? null,
       generatedAt: report?.generatedAt ?? null,
       uploadedFiles: report?.uploadedFiles ?? null,
     });
   });
+
+  router.get('/reconciliation/runs', async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const items = await listSavedRuns();
+      res.json({ total: items.length, items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post(
+    '/reconciliation/runs/:id/activate',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const id = String(req.params.id ?? '');
+        const report = await activateSavedRun(id, defaultOutputDir);
+        if (!report) {
+          res.status(404).json({ error: 'Saved reconciliation sheet not found.' });
+          return;
+        }
+        res.json({
+          status: 'activated',
+          runId: report.runId ?? id,
+          sheetName: report.sheetName ?? report.datasetLabel ?? 'Saved Sheet',
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.delete(
+    '/reconciliation/runs/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const id = String(req.params.id ?? '');
+        const deleted = await deleteSavedRun(id);
+        if (!deleted) {
+          res.status(404).json({ error: 'Saved reconciliation sheet not found.' });
+          return;
+        }
+        res.json({ status: 'deleted' });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   router.delete('/reconciliation', (_req: Request, res: Response) => {
     clearLatestReport(defaultOutputDir);
@@ -103,12 +155,17 @@ export function createApiRouter(defaultOutputDir: string): Router {
           return;
         }
         const { orders, stripe_events, bank_settlements } = result.assigned;
+        const sheetName =
+          typeof req.body?.sheetName === 'string' && req.body.sheetName.trim()
+            ? req.body.sheetName.trim()
+            : undefined;
         try {
           const report = await runReconciliationFromContents({
             ordersCsv: orders.buffer.toString('utf-8'),
             stripeEventsJsonl: stripe_events.buffer.toString('utf-8'),
             bankSettlementsCsv: bank_settlements.buffer.toString('utf-8'),
-            datasetLabel: 'Uploaded files',
+            sheetName,
+            datasetLabel: sheetName ?? 'Uploaded files',
             uploadedFiles: {
               orders: orders.originalname,
               stripeEvents: stripe_events.originalname,
@@ -118,6 +175,8 @@ export function createApiRouter(defaultOutputDir: string): Router {
           });
           res.json({
             status: 'completed',
+            runId: report.runId ?? null,
+            sheetName: report.sheetName ?? report.datasetLabel,
             datasetLabel: report.datasetLabel,
             uploadedFiles: report.uploadedFiles,
             inputStats: report.inputStats,
@@ -141,6 +200,8 @@ export function createApiRouter(defaultOutputDir: string): Router {
     try {
       const report = await ensureReport();
       res.json({
+        runId: report.runId ?? null,
+        sheetName: report.sheetName ?? report.datasetLabel ?? 'Uploaded files',
         generatedAt: report.generatedAt,
         datasetLabel: report.datasetLabel ?? 'Uploaded files',
         uploadedFiles: report.uploadedFiles ?? null,

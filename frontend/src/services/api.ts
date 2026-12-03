@@ -5,6 +5,7 @@ import {
   PayoutReconciliationItem,
   ReconciliationStatus,
   ReconciliationSummaryResponse,
+  SavedRunSummary,
 } from '../types/reconciliation';
 
 const api = axios.create({
@@ -37,12 +38,28 @@ export interface UploadFiles {
   bank_settlements: File;
 }
 
-export async function uploadAndReconcile(files: UploadFiles): Promise<void> {
+export async function uploadAndReconcile(files: UploadFiles, sheetName?: string): Promise<void> {
   const form = new FormData();
   form.append('orders', files.orders);
   form.append('stripe_events', files.stripe_events);
   form.append('bank_settlements', files.bank_settlements);
+  if (sheetName && sheetName.trim()) {
+    form.append('sheetName', sheetName.trim());
+  }
   await api.post('/reconciliation/run', form);
+}
+
+export async function fetchSavedRuns(): Promise<SavedRunSummary[]> {
+  const { data } = await api.get<{ total: number; items: SavedRunSummary[] }>('/reconciliation/runs');
+  return data.items;
+}
+
+export async function activateSavedRun(id: string): Promise<void> {
+  await api.post(`/reconciliation/runs/${encodeURIComponent(id)}/activate`);
+}
+
+export async function deleteSavedRun(id: string): Promise<void> {
+  await api.delete(`/reconciliation/runs/${encodeURIComponent(id)}`);
 }
 
 export async function clearData(): Promise<void> {

@@ -42,6 +42,7 @@ async function detectSlot(file: File): Promise<Slot | null> {
 export function UploadPanel({ onDone, compact = false }: { onDone?: () => void; compact?: boolean }) {
   const { refresh } = useReconciliation();
   const [files, setFiles] = useState<Partial<UploadFiles>>({});
+  const [sheetName, setSheetName] = useState('');
   const [dragging, setDragging] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,9 +78,10 @@ export function UploadPanel({ onDone, compact = false }: { onDone?: () => void; 
     try {
       setRunning(true);
       setError(null);
-      await uploadAndReconcile(files as UploadFiles);
+      await uploadAndReconcile(files as UploadFiles, sheetName);
       await refresh();
       setFiles({});
+      setSheetName('');
       onDone?.();
     } catch (err) {
       setError(errorMessage(err, 'The files could not be reconciled.'));
@@ -90,6 +92,20 @@ export function UploadPanel({ onDone, compact = false }: { onDone?: () => void; 
 
   return (
     <div className="space-y-5">
+      <div>
+        <label htmlFor="sheet-name-input" className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500">
+          Sheet name (for Old Reconcile history)
+        </label>
+        <input
+          id="sheet-name-input"
+          type="text"
+          value={sheetName}
+          onChange={(e) => setSheetName(e.target.value)}
+          placeholder="e.g. March 2026 Settlement (optional — defaults to file name)"
+          className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+        />
+      </div>
+
       <div
         onDragOver={(e) => {
           e.preventDefault();

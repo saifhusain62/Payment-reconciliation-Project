@@ -10,6 +10,9 @@ datasource db {
 model ReconciliationRun {
   id                   String                 @id @default(uuid())
   inputHash            String                 @unique
+  sheetName            String                 @default("Uploaded Sheet")
+  uploadedFilesJson    Json?
+  reportJson           Json?
   createdAt            DateTime               @default(now())
   ordersCount          Int
   rawEventsCount       Int

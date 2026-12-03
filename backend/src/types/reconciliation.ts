@@ -172,6 +172,8 @@ export interface NormalizationObservation {
 }
 
 export interface ReconciliationReport {
+  runId?: string;
+  sheetName?: string;
   generatedAt: string;
   datasetLabel?: string;
   uploadedFiles?: {

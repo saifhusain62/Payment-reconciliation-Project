@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Download,
   FileText,
+  History,
   Landmark,
   LayoutDashboard,
   Loader2,
@@ -24,18 +25,14 @@ const NAV_ITEMS = [
   { to: '/discrepancies', label: 'Discrepancies', icon: TriangleAlert },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
   { to: '/payouts', label: 'Bank payouts', icon: Landmark },
+  { to: '/old-reconcile', label: 'Old Reconcile', icon: History },
 ];
 
 function Brand() {
   return (
-    <div className="flex items-center gap-2.5">
-      <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-500 text-sm font-bold text-white shadow-md shadow-brand-500/30">
-        R
-      </div>
-      <div className="leading-tight">
-        <div className="text-sm font-bold tracking-tight text-white">Relyn Reconcile</div>
-        <div className="text-[11px] text-slate-400">Payments · Processor · Bank</div>
-      </div>
+    <div className="flex flex-col gap-1 px-1">
+      <img src="/logo.png" alt="Reconcile" className="h-9 w-auto self-start object-contain" />
+      <div className="text-[11px] text-slate-400">Payments · Processor · Bank</div>
     </div>
   );
 }
@@ -95,7 +92,12 @@ export function DashboardLayout() {
       <Nav onNavigate={() => setMobileNav(false)} />
       {hasData && summary && (
         <div className="mt-auto rounded-2xl border border-white/10 bg-white/5 p-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Active dataset</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Active sheet</div>
+          {summary.sheetName && (
+            <div className="mt-1 truncate text-xs font-semibold text-white" title={summary.sheetName}>
+              {summary.sheetName}
+            </div>
+          )}
           <div className="mt-2 space-y-1">
             {summary.uploadedFiles &&
               [summary.uploadedFiles.orders, summary.uploadedFiles.stripeEvents, summary.uploadedFiles.bankSettlements].map(
@@ -193,7 +195,7 @@ export function DashboardLayout() {
           <div className="flex items-center justify-center gap-2 py-32 text-sm text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin text-brand-500" /> Connecting to the reconciliation API…
           </div>
-        ) : hasData ? (
+        ) : hasData || location.pathname === '/old-reconcile' ? (
           <Outlet />
         ) : (
           <div className="mx-auto max-w-4xl py-6">

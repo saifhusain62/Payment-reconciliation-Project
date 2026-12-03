@@ -38,11 +38,27 @@ export interface UploadedFiles {
 
 export interface ReconciliationStatus {
   hasData: boolean;
+  runId?: string | null;
+  sheetName?: string | null;
   generatedAt: string | null;
   uploadedFiles: UploadedFiles | null;
 }
 
+export interface SavedRunSummary {
+  id: string;
+  sheetName: string;
+  createdAt: string;
+  uploadedFiles: UploadedFiles | null;
+  ordersCount: number;
+  discrepancyCount: number;
+  reconciliationRatePct: number;
+  totalExpectedPayouts: number;
+  matchedPayouts: number;
+}
+
 export interface ReconciliationSummaryResponse {
+  runId?: string | null;
+  sheetName?: string | null;
   generatedAt: string;
   datasetLabel?: string;
   uploadedFiles?: UploadedFiles | null;

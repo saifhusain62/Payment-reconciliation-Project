@@ -1,4 +1,5 @@
 FROM node:22-alpine AS builder
+RUN apk add --no-cache openssl
 WORKDIR /app/backend
 COPY backend/package*.json ./
 RUN npm ci
@@ -6,6 +7,7 @@ COPY backend/ ./
 RUN npx prisma generate && npm run build
 
 FROM node:22-alpine
+RUN apk add --no-cache openssl
 WORKDIR /app/backend
 COPY --from=builder /app/backend/package*.json ./
 COPY --from=builder /app/backend/node_modules ./node_modules

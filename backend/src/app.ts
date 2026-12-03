@@ -10,6 +10,16 @@ export function createApp(options?: { outputDir?: string }) {
   const defaults = resolveDataPaths();
   const outputDir = options?.outputDir ?? defaults.defaultOutputDir;
 
+  app.get('/', (_req: Request, res: Response) => {
+    res.json({
+      service: 'relyn-reconciliation-api',
+      status: 'ok',
+      health: '/api/health',
+      runs: '/api/reconciliation/runs',
+      dashboard: 'http://localhost:5173',
+    });
+  });
+
   app.use('/api', createApiRouter(outputDir));
 
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
